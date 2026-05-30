@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水之茶 庫存app</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800 antialiased">
+
+    <div id="root">
+        <div class="flex items-center justify-center min-h-screen">
+            <p class="text-xl font-semibold text-teal-600 animate-pulse">水之茶系統載入中...</p>
+        </div>
+    </div>
+
+    <script type="text/babel">
+        // 自動埋入羽哥的 Firebase 專案金鑰
+        const firebaseConfig = {
+            apiKey: "AIzaSyDtrmXs36Ea5v7bEE2GEJiZPBAcoA2dPZs",
+            authDomain: "water-tea-system.firebaseapp.com",
+            databaseURL: "https://water-tea-system-default-rtdb.firebaseio.com",
+            projectId: "water-tea-system",
+            storageBucket: "water-tea-system.appspot.com",
+            messagingSenderId: "1083980327427",
+            appId: "1:1083980327427:web:9c79fa17cfce3d59a80e14"
+        };
+
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        const database = firebase.database();
+        const LOW_STOCK_ALERT = 10; // 低於 10 變紅字警示
+
+        function App() {
+            const [currentBranch, setCurrentBranch] = React.useState('自強店');
+            const [stockData, setStockData] = React.useState({});
+            const [historyData, setHistoryData] = React.useState({});
+            const [loading, setLoading] = React.useState(true);
+            const [logMessage, setLogMessage] = React.useState('');
+            const [filterDate, setFilterDate] = React.useState(new Date().toISOString().split('T')[0]);
+
+            const branches = ['原物料商店', '自強店', '玉山店', '水上店'];
+
+            const bottleItems = [
+                { id: 'b_orange', name: '柳橙 (瓶)' },
+                { id: 'b_cane', name: '甘蔗 (瓶)' },
+                { id: 'b_melon', name: '西瓜 (瓶)' },
+                { id: 'b_lemon', name: '檸檬 (瓶)' },
+                { id: 'b_kumquat', name: '金桔 (瓶)' },
+                { id: 'b_pineapple', name: '鳳梨 (瓶)' }
+            ];
+
+            const bagItems = [
+                { id: 'g_melon', name: '西瓜 (袋)' },
+                { id: 'g_avocado', name: '酪梨 (袋)' },
+                { id: 'g_mango', name: '芒果 (袋)' },
+                { id: 'g_guava', name: '芭樂 (袋)' },
+                { id: 'g_veggie', name: '綜合蔬果 (袋)' },
+                { id: 'g_lotus_l', name: '石蓮花-大 (袋)' },
+                { id: 'g_lotus_s', name: '石蓮花-小 (袋)' },
+                { id: 'g_redbean', name: '紅豆 (袋)' },
+                { id: 'g_greenbean', name: '綠豆 (袋)' },
+                { id: 'g_passion', name: '百香果粒 (袋)' },
+                { id: 'g_teabag', name: '水果茶包 (包)' }
+            ];
+
+            React.useEffect(() => {
+                const stockRef = database.ref('stocks');
+                const historyRef = database.ref('history');
+
+                stockRef.on('value', (snapshot) => {
+                    setStockData(snapshot.val() || {});
+                    setLoading(false);
+                });
+
+                historyRef.on('value', (snapshot) => {
+                    setHistoryData(snapshot.val() || {});
+                });
+
+                return () => {
+                    stockRef.off();
+                    historyRef.off();
+                };
+            }, []);
+
+            const handleStockChange = (itemId, itemName, change) => {
+                if (change > 0 && currentBranch !== '原物料商店') {
+                    if (!window.confirm('確定要從非原物料商店增加庫存嗎？')) {
+                        return;
+                    }
+                }
+
+                const currentQty = (stockData[itemId] && stockData[itemId][currentBranch]) || 0;
+                const newQty = Math.max(0, currentQty + change);
+                
+                database.ref('stocks/' + itemId + '/' + currentBranch).set(newQty)
+                    .then(() => {
+                        const now = new Date();
+                        const dateStr = now.toISOString().split('T')[0];
+                        const timeStr = now.toTimeString().split(' ')[0].substring(0, 5);
+                        const logId = now.getTime();
+
+                        const logPayload = {
+                            time: timeStr,
+                            branch: currentBranch,
+                            item: itemName,
+                            type: change > 0 ? '入庫/出貨' : '消耗',
+                            amount: Math.abs(change),
+                            result: newQty
+                        };
+
+                        database.ref('history/' + dateStr + '/' + logId).set(logPayload);
+                        
+                        const oneYearAgo = new Date();
+                        oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+                        const expiredDateStr = oneYearAgo.toISOString().split('T')[0];
+                        database.ref('history/' + expiredDateStr).remove();
+
+                        setLogMessage('【' + itemName + '】更新成功！');
+                        setTimeout(() => setLogMessage(''), 1200);
+                    })
+                    .catch((err) => alert('儲存失敗：' + err.message));
+            };
+
+            if (loading) {
+                return (
+                    <div class="flex items-center justify-center min-h-screen">
+                        <p class="text-xl font-semibold text-teal-600 animate-pulse">📡 正在即時同步雲端數據中...</p>
+                    </div>
+                );
+            }
+
+            const dayLogs = historyData[filterDate] ? Object.values(historyData[filterDate]) : [];
+
+            return (
+                <div class="max-w-md mx-auto p-4 sm:p-6 pb-12">
+                    {/* 頂部標題 */}
+                    <div class="bg-teal-600 text-white p-6 rounded-2xl shadow-md mb-6 text-center">
+                        <h1 class="text-2xl font-bold tracking-wider">水之茶 庫存app</h1>
+                        <p class="text-xs opacity-75 mt-1">🏪 多店同步版 · 免登入免密碼</p>
+                    </div>
+
+                    {/* 切換分店 */}
+                    <div class="mb-6">
+                        <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">請選擇查看的分店：</label>
+                        <div class="grid grid-cols-2 gap-2">
+                            {branches.map(function(b) {
+                                return (
+                                    <button
+                                        key={b}
+                                        onClick={function() { setCurrentBranch(b); }}
+                                        class={"p-3 rounded-xl font-bold text-sm shadow-sm transition-all " + (currentBranch === b ? "bg-teal-500 text-white scale-102 shadow" : "bg-white text-gray-600")}
+                                    >
+                                        {b === '原物料商店' ? '📦 ' : '🏪 '} {b}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* 提示訊息 */}
+                    {logMessage && (
+                        <div class="mb-4 p-2.5 bg-green-50 text-green-700 text-sm font-semibold rounded-xl text-center shadow-sm border border-green-200">
+                            {logMessage}
+                        </div>
+                    )}
+
+                    {/* 區塊一：冷凍瓶支 */}
+                    <div class="mb-8">
+                        <div class="flex items-center justify-between mb-3 pl-1">
+                            <h2 class="text-lg font-bold text-gray-700 flex items-center gap-1.5">
+                                <span class="w-1.5 h-5 bg-teal-500 rounded-full"></span>
+                                🧊 冷凍瓶支
+                            </h2>
+                        </div>
+                        <div class="space-y-3">
+                            {bottleItems.map(function(item) {
+                                const qty = (stockData[item.id] && stockData[item.id][currentBranch]) || 0;
+                                const isLow = qty <= LOW_STOCK_ALERT;
+                                return (
+                                    <div key={item.id} class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">
+                                        <div>
+                                            <h3 class="font-bold text-gray-800 text-lg">{item.name}</h3>
+                                            <p class="text-sm text-gray-400 mt-0.5">
+                                                目前庫存：
+                                                <span class={"font-bold text-xl ml-1 " + (isLow ? "text-red-500" : "text-teal-600")}>
+                                                    {qty}
+                                                </span>
+                                                {isLow && <span class="text-xs text-red-400 font-bold ml-2 bg-red-50 px-1.5 py-0.5 rounded">補貨警告</span>}
+                                            </p>
+                                        </div>
+                                        <div class="flex items-center space-x-2">
+                                            <button onClick={function() { handleStockChange(item.id, item.name, -1); }} class="w-12 h-12 bg-gray-100 text-gray-600 font-bold rounded-xl text-xl flex items-center justify-center shadow-sm">-</button>
+                                            <button onClick={function() { handleStockChange(item.id, item.name, 1); }} class="w-12 h-12 bg-teal-500 text-white font-bold rounded-xl text-xl flex items-center justify-center shadow-sm">+</button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* 區塊二：冷凍袋數 */}
+                    <div class="mb-8">
+                        <div class="flex items-center justify-between mb-3 pl-1">
+                            <h2 class="text-lg font-bold text-gray-700 flex items-center gap-1.5">
+                                <span class="w-1.5 h-5 bg-teal-500 rounded-full"></span>
+                                🛍️ 冷凍袋數
+                            </h2>
+                        </div>
+                        <div class="space-y-3">
+                            {bagItems.map(function(item) {
+                                const qty = (stockData[item.id] && stockData[item.id][currentBranch]) || 0;
+                                const isLow = qty <= LOW_STOCK_ALERT;
+                                return (
+                                    <div key={item.id} class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">
+                                        <div>
+                                            <h3 class="font-bold text-gray-800 text-lg">{item.name}</h3>
+                                            <p class="text-sm text-gray-400 mt-0.5">
+                                                目前庫存：
+                                                <span class={"font-bold text-xl ml-1 " + (isLow ? "text-red-500" : "text-teal-600")}>
+                                                    {qty}
+                                                </span>
+                                                {isLow && <span class="text-xs text-red-400 font-bold ml-2 bg-red-50 px-1.5 py-0.5 rounded">補貨警告</span>}
+                                            </p>
+                                        </div>
+                                        <div class="flex items-center space-x-2">
+                                            <button onClick={function() { handleStockChange(item.id, item.name, -1); }} class="w-12 h-12 bg-gray-100 text-gray-600 font-bold rounded-xl text-xl flex items-center justify-center shadow-sm">-</button>
+                                            <button onClick={function() { handleStockChange(item.id, item.name, 1); }} class="w-12 h-12 bg-teal-500 text-white font-bold rounded-xl text-xl flex items-center justify-center shadow-sm">+</button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* 區塊三：歷史紀錄 */}
+                    <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                        <h2 class="text-base font-bold text-gray-700 mb-3 flex items-center gap-1.5">📜 異動與叫貨歷史追溯</h2>
+                        <div class="mb-4">
+                            <label class="block text-xs font-bold text-gray-400 mb-1">選擇查詢日期：</label>
+                            <input type="date" value={filterDate} onChange={function(e) { setFilterDate(e.target.value); }} class="w-full p-2 border border-gray-200 rounded-lg text-sm bg-gray-50 font-medium" />
+                        </div>
+                        <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+                            {dayLogs.length === 0 ? (
+                                <p class="text-center text-xs text-gray-400 py-4">📅 該日期沒有任何庫存叫貨紀錄</p>
+                            ) : (
+                                dayLogs.slice().reverse().map(function(log, index) {
+                                    return (
+                                        <div key={index} class="text-xs p-2 bg-gray-50 rounded-lg border border-gray-100 flex justify-between items-center">
+                                            <div>
+                                                <span class="text-gray-400">[{log.time}]</span> <span class="font-bold text-teal-700">{log.branch}</span> <span class="text-gray-600">{log.item}</span>
+                                            </div>
+                                            <div class="text-right">
+                                                <span class={"font-bold " + (log.type === '入庫/出貨' ? "text-blue-500" : "text-amber-600")}>
+                                                    {log.type === '入庫/出貨' ? '+' : '-'}{log.amount}
+                                                </span>
+                                                <span class="text-gray-400 ml-1">(餘:{log.result})</span>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>
+
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
